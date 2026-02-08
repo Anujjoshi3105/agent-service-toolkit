@@ -4,7 +4,8 @@ import re
 import numexpr
 from langchain_chroma import Chroma
 from langchain_core.tools import BaseTool, tool
-from langchain_openai import OpenAIEmbeddings
+from core.embeddings import get_embedding_model
+from core.settings import settings
 
 
 def calculator_func(expression: str) -> str:
@@ -50,10 +51,12 @@ def format_contexts(docs):
 def load_chroma_db():
     # Create the embedding function for our project description database
     try:
-        embeddings = OpenAIEmbeddings()
+        if settings.DEFAULT_EMBEDDING_MODEL is None:
+            raise ValueError("DEFAULT_EMBEDDING_MODEL is not set in settings.")
+        embeddings = get_embedding_model(settings.DEFAULT_EMBEDDING_MODEL)
     except Exception as e:
         raise RuntimeError(
-            "Failed to initialize OpenAIEmbeddings. Ensure the OpenAI API key is set."
+            f"Failed to initialize embedding model: {e}. Ensure the API key and model settings are correct."
         ) from e
 
     # Load the stored vector database

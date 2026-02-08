@@ -29,6 +29,15 @@ from schema.models import (
     Provider,
     VertexAIModelName,
 )
+from schema.embeddings import (
+    AllEmbeddingModelEnum,
+    AzureOpenAIEmbeddingModelName,
+    FakeEmbeddingModelName,
+    GoogleEmbeddingModelName,
+    OllamaEmbeddingModelName,
+    OpenAIEmbeddingModelName,
+    VertexAIEmbeddingModelName,
+)
 
 
 class DatabaseType(StrEnum):
@@ -151,6 +160,9 @@ class Settings(BaseSettings):
         default_factory=dict, description="Map of model names to Azure deployment IDs"
     )
 
+    # Embedding Configuration
+    DEFAULT_EMBEDDING_MODEL: AllEmbeddingModelEnum | None = None
+
     def model_post_init(self, __context: Any) -> None:
         api_keys = {
             Provider.OPENAI: self.OPENAI_API_KEY,
@@ -175,10 +187,15 @@ class Settings(BaseSettings):
                 case Provider.OPENAI:
                     if self.DEFAULT_MODEL is None:
                         self.DEFAULT_MODEL = OpenAIModelName.GPT_5_NANO
+                    if self.DEFAULT_EMBEDDING_MODEL is None:
+                        self.DEFAULT_EMBEDDING_MODEL = OpenAIEmbeddingModelName.TEXT_EMBEDDING_3_SMALL
                     self.AVAILABLE_MODELS.update(set(OpenAIModelName))
                 case Provider.OPENAI_COMPATIBLE:
                     if self.DEFAULT_MODEL is None:
                         self.DEFAULT_MODEL = OpenAICompatibleName.OPENAI_COMPATIBLE
+                    # OpenAICompatible does not currently support checking embedding models
+                    # if self.DEFAULT_EMBEDDING_MODEL is None:
+                    #     self.DEFAULT_EMBEDDING_MODEL = OpenAICompatibleName.TEXT_EMBEDDING_3_SMALL
                     self.AVAILABLE_MODELS.update(set(OpenAICompatibleName))
                 case Provider.DEEPSEEK:
                     if self.DEFAULT_MODEL is None:
@@ -191,10 +208,14 @@ class Settings(BaseSettings):
                 case Provider.GOOGLE:
                     if self.DEFAULT_MODEL is None:
                         self.DEFAULT_MODEL = GoogleModelName.GEMINI_20_FLASH
+                    if self.DEFAULT_EMBEDDING_MODEL is None:
+                        self.DEFAULT_EMBEDDING_MODEL = GoogleEmbeddingModelName.TEXT_EMBEDDING_004
                     self.AVAILABLE_MODELS.update(set(GoogleModelName))
                 case Provider.VERTEXAI:
                     if self.DEFAULT_MODEL is None:
                         self.DEFAULT_MODEL = VertexAIModelName.GEMINI_20_FLASH
+                    if self.DEFAULT_EMBEDDING_MODEL is None:
+                        self.DEFAULT_EMBEDDING_MODEL = VertexAIEmbeddingModelName.TEXT_EMBEDDING_004
                     self.AVAILABLE_MODELS.update(set(VertexAIModelName))
                 case Provider.GROQ:
                     if self.DEFAULT_MODEL is None:
@@ -207,6 +228,8 @@ class Settings(BaseSettings):
                 case Provider.OLLAMA:
                     if self.DEFAULT_MODEL is None:
                         self.DEFAULT_MODEL = OllamaModelName.OLLAMA_GENERIC
+                    if self.DEFAULT_EMBEDDING_MODEL is None:
+                        self.DEFAULT_EMBEDDING_MODEL = OllamaEmbeddingModelName.NOMIC_EMBED_TEXT
                     self.AVAILABLE_MODELS.update(set(OllamaModelName))
                 case Provider.OPENROUTER:
                     if self.DEFAULT_MODEL is None:
@@ -215,10 +238,16 @@ class Settings(BaseSettings):
                 case Provider.FAKE:
                     if self.DEFAULT_MODEL is None:
                         self.DEFAULT_MODEL = FakeModelName.FAKE
+                    if self.DEFAULT_EMBEDDING_MODEL is None:
+                        self.DEFAULT_EMBEDDING_MODEL = FakeEmbeddingModelName.FAKE
                     self.AVAILABLE_MODELS.update(set(FakeModelName))
                 case Provider.AZURE_OPENAI:
                     if self.DEFAULT_MODEL is None:
                         self.DEFAULT_MODEL = AzureOpenAIModelName.AZURE_GPT_4O_MINI
+                    if self.DEFAULT_EMBEDDING_MODEL is None:
+                        self.DEFAULT_EMBEDDING_MODEL = (
+                            AzureOpenAIEmbeddingModelName.AZURE_TEXT_EMBEDDING_3_SMALL
+                        )
                     self.AVAILABLE_MODELS.update(set(AzureOpenAIModelName))
                     # Validate Azure OpenAI settings if Azure provider is available
                     if not self.AZURE_OPENAI_API_KEY:
