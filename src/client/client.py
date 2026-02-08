@@ -174,7 +174,7 @@ class AgentClient:
 
         return ChatMessage.model_validate(response.json())
 
-    def _parse_stream_line(self, line: str) -> ChatMessage | str | None:
+    def _parse_stream_line(self, line: str) -> ChatMessage | str | dict | None:
         line = line.strip()
         if line.startswith("data: "):
             data = line[6:]
@@ -194,6 +194,8 @@ class AgentClient:
                 case "token":
                     # Yield the str token directly
                     return parsed["content"]
+                case "update":
+                    return {"type": "update", "node": parsed.get("node"), "updates": parsed.get("updates", {})}
                 case "error":
                     error_msg = "Error: " + parsed["content"]
                     return ChatMessage(type="ai", content=error_msg)
@@ -207,7 +209,7 @@ class AgentClient:
         user_id: str | None = None,
         agent_config: dict[str, Any] | None = None,
         stream_tokens: bool = True,
-    ) -> Generator[ChatMessage | str, None, None]:
+    ) -> Generator[ChatMessage | str | dict, None, None]:
         """
         Stream the agent's response synchronously.
 
@@ -264,7 +266,7 @@ class AgentClient:
         user_id: str | None = None,
         agent_config: dict[str, Any] | None = None,
         stream_tokens: bool = True,
-    ) -> AsyncGenerator[ChatMessage | str, None]:
+    ) -> AsyncGenerator[ChatMessage | str | dict, None]:
         """
         Stream the agent's response asynchronously.
 

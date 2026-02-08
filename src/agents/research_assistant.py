@@ -1,10 +1,11 @@
 from datetime import datetime
-from typing import Literal
+from typing import Literal, List
+from pydantic import BaseModel, Field
 
 from langchain_community.tools import DuckDuckGoSearchResults, OpenWeatherMapQueryRun
 from langchain_community.utilities import OpenWeatherMapAPIWrapper
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage, SystemMessage
+from langchain_core.messages import AIMessage, SystemMessage, ChatMessage
 from langchain_core.runnables import RunnableConfig, RunnableLambda, RunnableSerializable
 from langgraph.graph import END, MessagesState, StateGraph
 from langgraph.managed import RemainingSteps
@@ -24,6 +25,21 @@ class AgentState(MessagesState, total=False):
     safety: LlamaGuardOutput
     remaining_steps: RemainingSteps
 
+class FollowUpQuestions(BaseModel):
+    """Model for structured follow-up questions output."""
+    questions: List[str] = Field(description="A list of follow-up questions")
+
+
+DEFAULT_FOLLOWUP_PROMPTS = [
+    "Can you tell me more about this topic?",
+    "What are the latest developments?",
+    "Can you provide more details or examples?",
+]
+
+FOLLOWUP_GENERATION_PROMPT = """
+Generate 3 specific follow-up questions that the user will ask next based on the conversation history.
+Return ONLY valid JSON: { "questions": ["..."] }
+"""
 
 web_search = DuckDuckGoSearchResults(name="WebSearch")
 tools = [web_search, calculator]
@@ -54,7 +70,10 @@ instructions = f"""
 def wrap_model(model: BaseChatModel) -> RunnableSerializable[AgentState, AIMessage]:
     bound_model = model.bind_tools(tools)
     preprocessor = RunnableLambda(
-        lambda state: [SystemMessage(content=instructions)] + state["messages"],
+        lambda state: [SystemMessage(content=instructions)] + [
+            m for m in state["messages"] 
+            if not isinstance(m, ChatMessage) or m.role != "custom"
+        ],
         name="StateModifier",
     )
     return preprocessor | bound_model  # type: ignore[return-value]
@@ -108,6 +127,25 @@ agent.add_node("model", acall_model)
 agent.add_node("tools", ToolNode(tools))
 agent.add_node("guard_input", llama_guard_input)
 agent.add_node("block_unsafe_content", block_unsafe_content)
+
+async def generate_followup(state: AgentState, config: RunnableConfig) -> AgentState:
+    """Generate follow-up questions based on the conversation."""
+    try:
+        model = get_model(config["configurable"].get("model", settings.DEFAULT_MODEL))
+        chain = model.with_structured_output(FollowUpQuestions)
+        messages = [SystemMessage(content=FOLLOWUP_GENERATION_PROMPT)] + [
+            m for m in state["messages"] 
+            if not isinstance(m, ChatMessage) or m.role != "custom"
+        ]
+        response = await chain.ainvoke(messages, config)
+        questions = response.questions
+    except Exception:
+        questions = DEFAULT_FOLLOWUP_PROMPTS
+    
+    # Return as a custom message
+    return {"messages": [ChatMessage(role="custom", content=[{"follow_up": questions}])]}
+
+agent.add_node("generate_followup", generate_followup)
 agent.set_entry_point("guard_input")
 
 
@@ -132,17 +170,17 @@ agent.add_edge("block_unsafe_content", END)
 agent.add_edge("tools", "model")
 
 
-# After "model", if there are tool calls, run "tools". Otherwise END.
-def pending_tool_calls(state: AgentState) -> Literal["tools", "done"]:
+# After "model", if there are tool calls, run "tools". Otherwise generate follow-up.
+def pending_tool_calls(state: AgentState) -> Literal["tools", "generate_followup"]:
     last_message = state["messages"][-1]
     if not isinstance(last_message, AIMessage):
         raise TypeError(f"Expected AIMessage, got {type(last_message)}")
     if last_message.tool_calls:
         return "tools"
-    return "done"
+    return "generate_followup"
 
 
-agent.add_conditional_edges("model", pending_tool_calls, {"tools": "tools", "done": END})
+agent.add_conditional_edges("model", pending_tool_calls, {"tools": "tools", "generate_followup": "generate_followup"})
+agent.add_edge("generate_followup", END)
 
-
-research_assistant = agent.compile()
+research_assistant = agent.compile(debug=True)

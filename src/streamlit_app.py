@@ -126,6 +126,7 @@ async def main() -> None:
         if st.button(":material/chat: New Chat", use_container_width=True):
             st.session_state.messages = []
             st.session_state.thread_id = str(uuid.uuid4())
+            st.session_state.follow_up_prompts = []
             # Clear saved audio when starting new chat
             if "last_audio" in st.session_state:
                 del st.session_state.last_audio
@@ -300,9 +301,38 @@ async def main() -> None:
         with st.session_state.last_message:
             await handle_feedback()
 
+    # Render follow-up prompts if available
+    if "follow_up_prompts" in st.session_state and st.session_state.follow_up_prompts:
+        cols = st.columns(len(st.session_state.follow_up_prompts))
+        for i, prompt in enumerate(st.session_state.follow_up_prompts):
+            with cols[i]:
+                if st.button(prompt, key=f"followup_{i}", use_container_width=True):
+                    st.session_state.follow_up_prompts = []
+                    st.session_state.pending_input = prompt
+                    st.rerun()
+
+    # Handle pending input from follow-up button click
+    if "pending_input" in st.session_state and st.session_state.pending_input:
+        pending = st.session_state.pending_input
+        st.session_state.pending_input = None
+        messages.append(ChatMessage(type="human", content=pending))
+        st.chat_message("human").write(pending)
+        try:
+            stream = agent_client.astream(
+                message=pending,
+                model=model,
+                thread_id=st.session_state.thread_id,
+                user_id=user_id,
+            )
+            await draw_messages(stream, is_new=True)
+            st.rerun()
+        except AgentClientError as e:
+            st.error(f"Error generating response: {e}")
+            st.stop()
+
 
 async def draw_messages(
-    messages_agen: AsyncGenerator[ChatMessage | str, None],
+    messages_agen: AsyncGenerator[ChatMessage | str | dict, None],
     is_new: bool = False,
 ) -> None:
     """
@@ -348,9 +378,17 @@ async def draw_messages(
             streaming_placeholder.write(streaming_content)
             continue
         if not isinstance(msg, ChatMessage):
-            st.error(f"Unexpected message type: {type(msg)}")
-            st.write(msg)
-            st.stop()
+            if hasattr(msg, "type") and hasattr(msg, "content") and msg.type in ("human", "ai", "tool", "custom"):
+                try:
+                    msg = ChatMessage.model_validate(msg.model_dump() if hasattr(msg, "model_dump") else msg)
+                except Exception:
+                    st.error(f"Unexpected message type: {type(msg)}")
+                    st.write(msg)
+                    st.stop()
+            else:
+                st.error(f"Unexpected message type: {type(msg)}")
+                st.write(msg)
+                st.stop()
 
         match msg.type:
             # A message from the user, the easiest case
@@ -429,6 +467,11 @@ async def draw_messages(
                             status.update(state="complete")
 
             case "custom":
+                # Handle follow-up prompts
+                if msg.custom_data and "follow_up" in msg.custom_data:
+                    st.session_state.follow_up_prompts = msg.custom_data["follow_up"]
+                    continue
+
                 # CustomData example used by the bg-task-agent
                 # See:
                 # - src/agents/utils.py CustomData
